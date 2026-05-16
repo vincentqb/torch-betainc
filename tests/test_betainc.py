@@ -187,5 +187,58 @@ class TestBetaincMonotonicity:
             assert results[i] >= results[i-1]
 
 
+class TestBetaincExtremeParameters:
+    """Regression tests for parameter regimes that previously produced NaN."""
+
+    # Reference values from scipy.special.betainc.
+    _SMALL_A_LARGE_B = 0.8272491543033139  # betainc(0.1, 100, 0.001)
+    _LARGE_A_SMALL_B = 0.1727508456966861  # betainc(100, 0.1, 0.999)
+
+    def test_small_a_large_b_small_x(self):
+        """betainc(0.1, 100, 0.001) used to return NaN."""
+        a = torch.tensor(0.1, dtype=torch.float64)
+        b = torch.tensor(100.0, dtype=torch.float64)
+        x = torch.tensor(0.001, dtype=torch.float64)
+        result = betainc(a, b, x)
+        assert torch.isfinite(result)
+        assert abs(result.item() - self._SMALL_A_LARGE_B) < 1e-12
+
+    def test_large_a_small_b_large_x(self):
+        """betainc(100, 0.1, 0.999) used to return NaN."""
+        a = torch.tensor(100.0, dtype=torch.float64)
+        b = torch.tensor(0.1, dtype=torch.float64)
+        x = torch.tensor(0.999, dtype=torch.float64)
+        result = betainc(a, b, x)
+        assert torch.isfinite(result)
+        assert abs(result.item() - self._LARGE_A_SMALL_B) < 1e-12
+
+    @pytest.mark.parametrize("ai,bi,xi", [
+        (0.1, 100.0, 0.001),
+        (100.0, 0.1, 0.999),
+    ])
+    def test_extreme_gradients_finite(self, ai, bi, xi):
+        """Gradients at extreme parameters should be finite."""
+        a = torch.tensor(ai, requires_grad=True, dtype=torch.float64)
+        b = torch.tensor(bi, requires_grad=True, dtype=torch.float64)
+        x = torch.tensor(xi, requires_grad=True, dtype=torch.float64)
+        betainc(a, b, x).backward()
+        assert torch.isfinite(a.grad)
+        assert torch.isfinite(b.grad)
+        assert torch.isfinite(x.grad)
+
+    @pytest.mark.parametrize("ai,bi,xi", [
+        (0.1, 100.0, 0.001),
+        (100.0, 0.1, 0.999),
+    ])
+    def test_extreme_gradcheck(self, ai, bi, xi):
+        """Numerical gradcheck at extreme parameters."""
+        a = torch.tensor(ai, requires_grad=True, dtype=torch.float64)
+        b = torch.tensor(bi, requires_grad=True, dtype=torch.float64)
+        x = torch.tensor(xi, requires_grad=True, dtype=torch.float64)
+        assert torch.autograd.gradcheck(
+            betainc, (a, b, x), eps=1e-6, atol=1e-4, rtol=1e-3
+        )
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

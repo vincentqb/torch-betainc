@@ -34,6 +34,19 @@ DEFAULT_EPSILON = 1e-14  # Tighter convergence for better accuracy at extreme va
 DEFAULT_MIN_APPROX = 3
 DEFAULT_MAX_APPROX = 500  # Increased iterations for better convergence near boundaries
 
+# Cephes-style rescaling thresholds. When |A_n| crosses these the CF state is
+# scaled to keep A_n / B_n representable in float64 without changing the ratio.
+_CF_BIG = 4.503599627370496e15  # 1 / float64 eps
+_CF_BIGINV = 1.0 / _CF_BIG
+
+
+def _cf_scale(rescale_down, rescale_up, p):
+    """Per-element scale factor for the Cephes-style CF rescaling."""
+    big = torch.tensor(_CF_BIG, dtype=p.dtype, device=p.device)
+    biginv = torch.tensor(_CF_BIGINV, dtype=p.dtype, device=p.device)
+    one = torch.tensor(1.0, dtype=p.dtype, device=p.device)
+    return torch.where(rescale_down, biginv, torch.where(rescale_up, big, one))
+
 
 class Betainc(Function):
     """
@@ -134,6 +147,18 @@ class Betainc(Function):
                 Ap = torch.where(not_converged, An, Ap)
                 Bpp = torch.where(not_converged, Bp, Bpp)
                 Bp = torch.where(not_converged, Bn, Bp)
+
+                # Rescale state if |Ap| is approaching float64 overflow or
+                # underflow. The ratio A_n / B_n is invariant under scaling.
+                Ap_abs = Ap.abs()
+                rescale_down = Ap_abs > _CF_BIG
+                rescale_up = (Ap_abs < _CF_BIGINV) & (Ap_abs > 0.0)
+                if rescale_down.any() or rescale_up.any():
+                    scale = _cf_scale(rescale_down, rescale_up, p)
+                    App = App * scale
+                    Ap = Ap * scale
+                    Bpp = Bpp * scale
+                    Bp = Bp * scale
 
             # Apply symmetry relation if we swapped
             intermediate_result = torch.where(swapped, 1.0 - Ixpq, Ixpq)
@@ -262,6 +287,26 @@ class Betainc(Function):
                 dBpp_dp, dBp_dp = new_dBpp_dp, new_dBp_dp
                 dApp_dq, dAp_dq = new_dApp_dq, new_dAp_dq
                 dBpp_dq, dBp_dq = new_dBpp_dq, new_dBp_dq
+
+                # Same rescaling as forward, applied to all 12 state
+                # variables so the derivative recurrences stay consistent.
+                Ap_abs = Ap.abs()
+                rescale_down = Ap_abs > _CF_BIG
+                rescale_up = (Ap_abs < _CF_BIGINV) & (Ap_abs > 0.0)
+                if rescale_down.any() or rescale_up.any():
+                    scale = _cf_scale(rescale_down, rescale_up, p)
+                    App = App * scale
+                    Ap = Ap * scale
+                    Bpp = Bpp * scale
+                    Bp = Bp * scale
+                    dApp_dp = dApp_dp * scale
+                    dAp_dp = dAp_dp * scale
+                    dBpp_dp = dBpp_dp * scale
+                    dBp_dp = dBp_dp * scale
+                    dApp_dq = dApp_dq * scale
+                    dAp_dq = dAp_dq * scale
+                    dBpp_dq = dBpp_dq * scale
+                    dBp_dq = dBp_dq * scale
 
             if ctx.needs_input_grad[0] or ctx.needs_input_grad[1]:
                 grad_a_unscaled = torch.where(swapped, -dI_dq, dI_dp)
