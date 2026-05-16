@@ -55,6 +55,47 @@ def _bnfun(p, q, f, n):
     return x_ / y_
 
 
+class _CFInvariants:
+    """Cached (p, q, f)-only quantities reused across CF iterations."""
+
+    __slots__ = ("p", "q", "p2f2", "two_pf_plus_4q", "pq_p_minus_2_minus_pf",
+                 "p_plus_q", "q2", "pf")
+
+    def __init__(self, p, q, f):
+        pf = p * f
+        self.p = p
+        self.q = q
+        self.pf = pf
+        self.p2f2 = (p * p) * (f * f)
+        self.q2 = q * q
+        self.p_plus_q = p + q
+        self.two_pf_plus_4q = 2.0 * (pf + 2.0 * q)
+        self.pq_p_minus_2_minus_pf = p * q * (p - 2.0 - pf)
+
+
+def _anfun_cached(inv, n):
+    """``_anfun`` rewritten to read from a ``_CFInvariants`` instance."""
+    if n == 1:
+        return inv.pf * (inv.q - 1.0) / (inv.q * (inv.p + 1.0))
+    p = inv.p
+    return (
+        inv.p2f2
+        * (n - 1.0)
+        * (inv.p_plus_q + (n - 2.0))
+        * (p + (n - 1.0))
+        * (inv.q - n)
+        / (inv.q2 * (p + 2 * n - 3.0) * (p + 2 * n - 2.0).pow(2) * (p + 2 * n - 1.0))
+    )
+
+
+def _bnfun_cached(inv, n):
+    """``_bnfun`` rewritten to read from a ``_CFInvariants`` instance."""
+    p = inv.p
+    n2 = float(n) * float(n)
+    x_ = inv.two_pf_plus_4q * ((p - 1.0) * n + n2) + inv.pq_p_minus_2_minus_pf
+    return x_ / (inv.q * (p + 2 * n - 2.0) * (p + 2 * n))
+
+
 def _dK_dp(x, p, q, K, psi_pq, psi_p):
     """Compute the derivative of K with respect to p."""
     return K * (torch.log(x) - 1.0 / p + psi_pq - psi_p)

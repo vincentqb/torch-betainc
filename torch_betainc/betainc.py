@@ -16,8 +16,9 @@ from ._utils import (
     _beta,
     _Kfun,
     _ffun,
-    _anfun,
-    _bnfun,
+    _anfun_cached,
+    _bnfun_cached,
+    _CFInvariants,
     _dK_dp,
     _dK_dq,
     _dan_dp,
@@ -94,6 +95,7 @@ class Betainc(Function):
 
             K = _Kfun(p, q, x_calc)
             f = _ffun(p, q, x_calc)
+            inv = _CFInvariants(p, q, f)
 
             # Initialize state variables for continued fraction
             one = torch.ones_like(p)
@@ -110,7 +112,7 @@ class Betainc(Function):
                 if converged_mask.all():
                     break
 
-                an, bn = _anfun(p, q, f, n), _bnfun(p, q, f, n)
+                an, bn = _anfun_cached(inv, n), _bnfun_cached(inv, n)
                 An, Bn = an * App + bn * Ap, an * Bpp + bn * Bp
                 
                 # Prevent division by zero
@@ -194,6 +196,7 @@ class Betainc(Function):
             )
             dK_d_p = _dK_dp(x_calc, p, q, K, psi_pq, psi_p)
             dK_d_q = _dK_dq(x_calc, p, q, K, psi_pq, psi_q)
+            inv = _CFInvariants(p, q, f)
 
             one = torch.ones_like(p)
             zero = torch.zeros_like(p)
@@ -212,7 +215,7 @@ class Betainc(Function):
                 if converged_mask.all():
                     break
                     
-                an, bn = _anfun(p, q, f, n), _bnfun(p, q, f, n)
+                an, bn = _anfun_cached(inv, n), _bnfun_cached(inv, n)
                 An, Bn = an * App + bn * Ap, an * Bpp + bn * Bp
                 
                 dan_p, dbn_p = _dan_dp(p, q, f, n), _dbn_dp(p, q, f, n)
