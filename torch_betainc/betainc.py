@@ -103,6 +103,7 @@ class Betainc(Function):
             
             # Track convergence
             converged_mask = torch.zeros_like(p, dtype=torch.bool)
+            tiny = torch.tensor(1e-30, dtype=p.dtype, device=p.device)
             
             # Continued fraction iteration
             for n in range(1, max_approx + 1):
@@ -113,7 +114,7 @@ class Betainc(Function):
                 An, Bn = an * App + bn * Ap, an * Bpp + bn * Bp
                 
                 # Prevent division by zero
-                Bn = torch.where(torch.abs(Bn) < 1e-30, torch.full_like(Bn, 1e-30), Bn)
+                Bn = torch.where(torch.abs(Bn) < tiny, tiny, Bn)
 
                 Cn = An / Bn
                 Ixpqn = K * Cn
@@ -127,8 +128,10 @@ class Betainc(Function):
                 Ixpq = torch.where(not_converged, Ixpqn, Ixpq)
                 
                 # Update state variables
-                App, Ap = torch.where(not_converged.unsqueeze(0), torch.stack([Ap, An]), torch.stack([App, Ap]))
-                Bpp, Bp = torch.where(not_converged.unsqueeze(0), torch.stack([Bp, Bn]), torch.stack([Bpp, Bp]))
+                App = torch.where(not_converged, Ap, App)
+                Ap = torch.where(not_converged, An, Ap)
+                Bpp = torch.where(not_converged, Bp, Bpp)
+                Bp = torch.where(not_converged, Bn, Bp)
 
             # Apply symmetry relation if we swapped
             intermediate_result = torch.where(swapped, 1.0 - Ixpq, Ixpq)
@@ -203,6 +206,7 @@ class Betainc(Function):
             dI_dq = torch.zeros_like(p)
             
             converged_mask = torch.zeros_like(p, dtype=torch.bool)
+            tiny = torch.tensor(1e-30, dtype=p.dtype, device=p.device)
             
             for n in range(1, max_approx + 1):
                 if converged_mask.all():
@@ -219,13 +223,15 @@ class Betainc(Function):
                 dAn_dq = _dnextapp(an, bn, dan_q, dbn_q, App, Ap, dApp_dq, dAp_dq)
                 dBn_dq = _dnextapp(an, bn, dan_q, dbn_q, Bpp, Bp, dBpp_dq, dBp_dq)
 
-                Bn_safe = torch.where(torch.abs(Bn) < 1e-30, torch.full_like(Bn, 1e-30), Bn)
+                Bn_safe = torch.where(torch.abs(Bn) < tiny, tiny, Bn)
+                inv_Bn = 1.0 / Bn_safe
+                inv_Bn2 = inv_Bn * inv_Bn
                 
-                Cn = An / Bn_safe
+                Cn = An * inv_Bn
                 Ixpqn = K * Cn
                 
-                current_dI_dp = dK_d_p * Cn + K * ((dAn_dp / Bn_safe) - (An * dBn_dp / Bn_safe.pow(2)))
-                current_dI_dq = dK_d_q * Cn + K * ((dAn_dq / Bn_safe) - (An * dBn_dq / Bn_safe.pow(2)))
+                current_dI_dp = dK_d_p * Cn + K * (dAn_dp * inv_Bn - An * dBn_dp * inv_Bn2)
+                current_dI_dq = dK_d_q * Cn + K * (dAn_dq * inv_Bn - An * dBn_dq * inv_Bn2)
                 
                 not_converged = ~converged_mask
                 newly_converged = (torch.abs(Ixpqn - Ixpq) < epsilon) & not_converged & (n >= min_approx)
@@ -235,19 +241,24 @@ class Betainc(Function):
                 dI_dp = torch.where(not_converged, current_dI_dp, dI_dp)
                 dI_dq = torch.where(not_converged, current_dI_dq, dI_dq)
                 
-                App_s, Ap_s = torch.stack([App, Ap])
-                Bpp_s, Bp_s = torch.stack([Bpp, Bp])
-                dApp_dp_s, dAp_dp_s = torch.stack([dApp_dp, dAp_dp])
-                dBpp_dp_s, dBp_dp_s = torch.stack([dBpp_dp, dBp_dp])
-                dApp_dq_s, dAp_dq_s = torch.stack([dApp_dq, dAp_dq])
-                dBpp_dq_s, dBp_dq_s = torch.stack([dBpp_dq, dBp_dq])
-                
-                App, Ap = torch.where(not_converged, torch.stack([Ap, An]), App_s)
-                Bpp, Bp = torch.where(not_converged, torch.stack([Bp, Bn]), Bpp_s)
-                dApp_dp, dAp_dp = torch.where(not_converged, torch.stack([dAp_dp, dAn_dp]), dApp_dp_s)
-                dBpp_dp, dBp_dp = torch.where(not_converged, torch.stack([dBp_dp, dBn_dp]), dBpp_dp_s)
-                dApp_dq, dAp_dq = torch.where(not_converged, torch.stack([dAp_dq, dAn_dq]), dApp_dq_s)
-                dBpp_dq, dBp_dq = torch.where(not_converged, torch.stack([dBp_dq, dBn_dq]), dBpp_dq_s)
+                new_App = torch.where(not_converged, Ap, App)
+                new_Ap = torch.where(not_converged, An, Ap)
+                new_Bpp = torch.where(not_converged, Bp, Bpp)
+                new_Bp = torch.where(not_converged, Bn, Bp)
+                new_dApp_dp = torch.where(not_converged, dAp_dp, dApp_dp)
+                new_dAp_dp = torch.where(not_converged, dAn_dp, dAp_dp)
+                new_dBpp_dp = torch.where(not_converged, dBp_dp, dBpp_dp)
+                new_dBp_dp = torch.where(not_converged, dBn_dp, dBp_dp)
+                new_dApp_dq = torch.where(not_converged, dAp_dq, dApp_dq)
+                new_dAp_dq = torch.where(not_converged, dAn_dq, dAp_dq)
+                new_dBpp_dq = torch.where(not_converged, dBp_dq, dBpp_dq)
+                new_dBp_dq = torch.where(not_converged, dBn_dq, dBp_dq)
+                App, Ap = new_App, new_Ap
+                Bpp, Bp = new_Bpp, new_Bp
+                dApp_dp, dAp_dp = new_dApp_dp, new_dAp_dp
+                dBpp_dp, dBp_dp = new_dBpp_dp, new_dBp_dp
+                dApp_dq, dAp_dq = new_dApp_dq, new_dAp_dq
+                dBpp_dq, dBp_dq = new_dBpp_dq, new_dBp_dq
 
             if ctx.needs_input_grad[0] or ctx.needs_input_grad[1]:
                 grad_a_unscaled = torch.where(swapped, -dI_dq, dI_dp)
